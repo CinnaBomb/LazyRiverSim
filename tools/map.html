@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lazy River Map Viewer</title>
+<style>
+body{margin:0;background:#101c1d;color:#e8f4f1;font:14px system-ui;overflow:hidden}
+canvas{display:block;position:absolute;inset:0;width:100vw;height:100vh;cursor:grab}
+#scene3d{position:absolute;inset:0;width:100vw;height:100vh;border:0}
+canvas.drag{cursor:grabbing}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1}
+#labels span{position:absolute;white-space:nowrap;font:12px system-ui;color:#ffffffb0}
+#panel{position:absolute;top:12px;left:12px;background:#16362ee6;padding:12px 14px;border-radius:10px;width:250px;max-height:calc(100vh - 24px);overflow:auto;z-index:2;box-sizing:border-box}
+select,input[type=number]{background:#0c2420;color:white;border:1px solid #ffffff40;border-radius:4px}
+.row{display:flex;align-items:center;gap:6px;font-size:12px;padding:3px 4px;border-radius:4px;cursor:pointer}
+.row span{flex:1}
+.row.sel{background:#5ed8c433}
+.row button{padding:0 6px;margin:0;font-size:12px;border:0;border-radius:4px;background:#ffffff22;color:white;cursor:pointer}
+#save{margin-top:8px;padding:6px 10px;border:0;border-radius:6px;background:#5ed8c4;color:#0c2420;font-weight:600;cursor:pointer}
+#save:disabled{opacity:.4;cursor:default}
+h1{font-size:17px;margin:0 0 8px}
+label{display:flex;align-items:center;gap:6px;margin:6px 0}
+input[type=range]{flex:1;accent-color:#5ed8c4}
+a{color:#9de8d8}
+small{opacity:.7;font-size:12px}
+#readout{position:absolute;bottom:12px;left:12px;background:#16362ee6;padding:8px 12px;border-radius:8px;font:13px ui-monospace,monospace;z-index:2}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="panel">
+  <h1>Map Viewer</h1>
+  <label><input type="checkbox" id="zones" checked> Resort and amenity zones</label>
+  <label><input type="checkbox" id="clearance" checked> Rock clearance lines</label>
+  <label><input type="checkbox" id="parallax" checked> Parallax tree and canopy rings</label>
+  <label><input type="checkbox" id="grid" checked> Grid</label>
+  <h2 style="font-size:14px;margin:12px 0 4px">Scene assets</h2>
+  <label>Asset <select id="asset" style="flex:1"></select></label>
+  <label>Height (m) <input type="number" id="height" value="3" min="0.1" max="60" step="0.1" style="width:70px"></label>
+  <small id="footprint"></small>
+  <label>Rotation <input type="range" id="rot" min="-180" max="180" value="0"><span id="rotv">0°</span></label>
+  <label><input type="checkbox" id="place"> Click map to place</label>
+  <small>Click or drag a placement to select and move it. Arrow keys nudge (Shift for bigger steps), Q/E rotate 15°, Height and rotation edit the selection, Delete or Backspace removes it.</small>
+  <div id="list"></div>
+  <button id="save" disabled>Save layout</button> <small id="saveState"></small>
+  <h2 style="font-size:14px;margin:12px 0 4px">View</h2>
+  <label><input type="checkbox" id="scene" checked> 3D scene (top view)</label>
+  <label>Viewpoint <input type="range" id="u" min="0" max="1" step="0.001" value="0"></label>
+  <small>Drag to pan, wheel to zoom. Hover for coordinates.</small><br>
+  <small><a href="./importer.html">Asset importer</a> · <a href="../">Sim</a></small>
+</div>
+<div id="readout">Hover over the map</div>
+<div id="labels"></div>
+<iframe id="scene3d" src="../?top" title="3D scene from above"></iframe>
+<canvas id="c"></canvas>
+<script type="module" src="map.js"></script>
+</body>
+</html>

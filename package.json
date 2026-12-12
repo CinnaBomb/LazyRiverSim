@@ -1,0 +1,11 @@
+{
+  "name": "lazy-river-sim",
+  "private": true,
+  "description": "Tropical lazy river browser and WebXR experience",
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

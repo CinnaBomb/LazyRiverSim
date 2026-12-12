@@ -1,0 +1,18 @@
+{
+  "placements": [
+    {
+      "asset": "resort/tropical_tiki_bar.glb",
+      "u": 0.08499999999999996,
+      "offset": -25.97814936583051,
+      "rotation": -0.5235987755982988,
+      "height": 3
+    },
+    {
+      "asset": "resort/waterfall_v8_asset.glb",
+      "u": 0.34,
+      "offset": -4.431691823984746,
+      "rotation": -1.5707963267948966,
+      "height": 3
+    }
+  ]
+}

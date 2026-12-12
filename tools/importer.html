@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lazy River Asset Importer</title>
+<style>
+body{margin:0;background:#101c1d;color:#e8f4f1;font:14px system-ui;display:grid;grid-template-columns:320px 1fr;height:100vh}
+aside{padding:16px;background:#16362e;overflow:auto;box-sizing:border-box}
+h1{font-size:17px;margin:0 0 10px}
+h2{font-size:14px;margin:18px 0 6px}
+a{color:#9de8d8}
+small{opacity:.7;font-size:12px;display:block;margin-top:4px}
+#drop{border:2px dashed #5ed8c4aa;border-radius:12px;padding:22px;text-align:center;margin:10px 0;cursor:pointer}
+#drop.over{background:#5ed8c422}
+input[type=text]{width:100%;box-sizing:border-box;padding:7px;border-radius:6px;border:1px solid #ffffff40;background:#0c2420;color:white}
+button{margin-top:10px;padding:8px 12px;border:0;border-radius:6px;background:#5ed8c4;color:#0c2420;font-weight:600;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+label{display:flex;gap:6px;align-items:center;margin-top:8px}
+ul{padding-left:18px;margin:6px 0;font-size:13px}
+#msg{margin-top:12px;padding:8px;border-radius:6px;background:#0c2420;white-space:pre-wrap;font-size:13px;min-height:1em}
+main{position:relative}
+canvas{display:block;width:100%;height:100%}
+#stats{position:absolute;top:12px;right:12px;background:#16362ee6;padding:10px 12px;border-radius:8px;font:13px ui-monospace,monospace;white-space:pre}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/","fflate":"https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js"}}</script>
+</head>
+<body>
+<aside>
+  <h1>Asset Importer</h1>
+  <small>Writes GLB files to <code>assets/resort/</code> through the dev server (<code>npm run dev</code>). <a href="./map.html">Map viewer</a> · <a href="../">Sim</a></small>
+
+  <div id="drop">Drop a .glb, .zip or .mjs here or click to choose<input id="file" type="file" accept=".glb,.zip,.mjs,model/gltf-binary,application/zip,text/javascript" hidden></div>
+  <small>.zip: a GLB, or a .gltf with its .bin and textures. .mjs: a module exporting <code>build()</code> (or a default function) that returns a Three.js Object3D. It runs in this page, so only import modules you trust.</small>
+
+  <h2>Name</h2>
+  <input id="name" type="text" placeholder="e.g. tiki_bar" pattern="[a-z0-9][a-z0-9_-]{0,63}">
+  <small>Lowercase letters, digits, <code>-</code> and <code>_</code>. Becomes <code>assets/resort/&lt;name&gt;.glb</code>.</small>
+
+  <label><input id="overwrite" type="checkbox"> Overwrite if it exists</label>
+  <button id="upload" disabled>Import into project</button>
+  <div id="msg"></div>
+
+  <h2>Existing resort assets</h2>
+  <ul id="existing"><li>Loading…</li></ul>
+
+  <h2>Wiring</h2>
+  <small>Importing only writes the file. Place it from the map viewer (Asset dropdown → Click map to place → Save); the sim loads those placements from <code>scene-layout.json</code>.</small>
+</aside>
+<main>
+  <canvas id="view"></canvas>
+  <div id="stats">Choose a model to preview</div>
+</main>
+
+<script type="module">
+import * as T from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
+import {unzipSync} from 'fflate';
+
+const $=id=>document.getElementById(id);
+const msg=$('msg'), stats=$('stats'), upload=$('upload');
+// glb is the GLB blob ready to upload; token drops out-of-order previews.
+let glb=null, token=0;
+
+const renderer=new T.WebGLRenderer({canvas:$('view'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setClearColor(0x183c40);
+const scene=new T.Scene();
+const camera=new T.PerspectiveCamera(45,1,.01,1000);
+camera.position.set(3,2,3);
+const controls=new OrbitControls(camera,renderer.domElement);
+scene.add(new T.HemisphereLight(0xffffff,0x405040,2.2));
+const sun=new T.DirectionalLight(0xffffff,2);
+sun.position.set(4,8,5);
+scene.add(sun);
+const grid=new T.GridHelper(10,20,0x5ed8c4,0x2c5a55);
+scene.add(grid);
+let model=null;
+
+function resize(){
+  const w=$('view').clientWidth,h=$('view').clientHeight;
+  renderer.setSize(w,h,false);
+  camera.aspect=w/h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize',resize);
+resize();
+renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
+
+function setMsg(t){msg.textContent=t;}
+
+function validName(n){return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(n);}
+
+function describe(root){
+  let tris=0;const textures=new Map();
+  root.traverse(o=>{
+    if(o.isMesh){
+      const idx=o.geometry.index;
+      tris+=idx?idx.count/3:o.geometry.attributes.position.count/3;
+      for(const m of [].concat(o.material||[])){
+        for(const k in m)if(m[k]&&m[k].isTexture)textures.set(m[k].uuid,m[k]);
+      }
+    }
+  });
+  const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3());
+  const texLines=[...textures.values()].map(t=>{const i=t.image;return `  ${i?.width||'?'}×${i?.height||'?'}`;});
+  return [
+    `Size   ${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)} m`,
+    `Tris   ${Math.round(tris).toLocaleString()}`,
+    `Meshes ${countMeshes(root)}`,
+    `Textures ${textures.size}${texLines.length?'\n'+[...new Set(texLines)].join('\n'):''}`,
+  ].join('\n');
+}
+function countMeshes(root){let n=0;root.traverse(o=>{if(o.isMesh)n++;});return n;}
+
+function gltfLoader(){return new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);}
+
+async function exportGlb(root){
+  const buffer=await new GLTFExporter().parseAsync(root,{binary:true});
+  return new Blob([buffer],{type:'model/gltf-binary'});
+}
+
+// Returns {scene, glb}: the Object3D to preview and the GLB blob to upload.
+async function sceneFromSource(f){
+  const n=f.name.toLowerCase();
+  if(n.endsWith('.glb')){
+    const url=URL.createObjectURL(f);
+    try{
+      const gltf=await gltfLoader().loadAsync(url);
+      return {scene:gltf.scene,glb:f};
+    }finally{URL.revokeObjectURL(url);}
+  }
+  if(n.endsWith('.zip'))return sceneFromZip(f);
+  if(n.endsWith('.mjs'))return sceneFromModule(f);
+  throw new Error('Choose a .glb, .zip or .mjs file.');
+}
+
+async function sceneFromZip(f){
+  const files=unzipSync(new Uint8Array(await f.arrayBuffer()));
+  const entries=Object.entries(files).filter(([p])=>!p.endsWith('/')&&!p.startsWith('__MACOSX/'));
+  const glbEntry=entries.find(([p])=>/\.glb$/i.test(p));
+  if(glbEntry){
+    const name=glbEntry[0].split('/').pop();
+    return sceneFromSource(new File([glbEntry[1]],name,{type:'model/gltf-binary'}));
+  }
+  const gltfEntry=entries.find(([p])=>/\.gltf$/i.test(p));
+  if(!gltfEntry)throw new Error('The zip has no .glb or .gltf file.');
+  const [gltfPath,gltfBytes]=gltfEntry;
+  const dir=gltfPath.slice(0,gltfPath.lastIndexOf('/')+1);
+  // Each file gets a blob URL; the loader's relative .bin and texture URIs are matched against zip paths.
+  const urls=new Map();
+  for(const [p,bytes] of entries)urls.set(p,URL.createObjectURL(new Blob([bytes])));
+  try{
+    const loader=gltfLoader();
+    loader.manager.setURLModifier(u=>{
+      if(u.startsWith('data:')||u.startsWith('blob:'))return u;
+      const key=decodeURI(u);
+      return urls.get(dir+key)||urls.get(key)||u;
+    });
+    const gltf=await loader.parseAsync(new TextDecoder().decode(gltfBytes),'');
+    return {scene:gltf.scene,glb:await exportGlb(gltf.scene)};
+  }finally{
+    for(const u of urls.values())URL.revokeObjectURL(u);
+  }
+}
+
+async function sceneFromModule(f){
+  const url=URL.createObjectURL(new Blob([await f.arrayBuffer()],{type:'text/javascript'}));
+  let mod;
+  try{mod=await import(url);}finally{URL.revokeObjectURL(url);}
+  const build=mod.build??mod.default;
+  const made=typeof build==='function'?await build():build;
+  if(!made?.isObject3D)throw new Error('The module must export build() or a default function returning a Three.js Object3D.');
+  const scene=new T.Group();
+  scene.add(made);
+  return {scene,glb:await exportGlb(scene)};
+}
+
+async function preview(f){
+  const my=++token;
+  glb=null;
+  upload.disabled=true;
+  setMsg('Loading preview…');
+  try{
+    const {scene,glb:out}=await sceneFromSource(f);
+    if(my!==token)return;
+    if(model)scene.remove(model);
+    model=scene;
+    const box=new T.Box3().setFromObject(model),c=box.getCenter(new T.Vector3());
+    model.position.sub(new T.Vector3(c.x,box.min.y,c.z));
+    scene.add(model);
+    const size=box.getSize(new T.Vector3());
+    const d=Math.max(size.x,size.y,size.z)||1;
+    controls.target.set(0,size.y/2,0);
+    camera.position.set(d*1.4,d*.9,d*1.4);
+    stats.textContent=describe(scene);
+    glb=out;
+    upload.disabled=false;
+    setMsg('Preview ready.');
+  }catch(e){
+    if(my!==token)return;
+    stats.textContent='Could not read this file.';
+    setMsg('Preview failed: '+(e.message||e));
+  }
+}
+
+function pickFile(f){
+  if(!f)return;
+  const suggested=f.name.replace(/\.(glb|zip|mjs)$/i,'').toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+/,'').slice(0,64);
+  if(!$('name').value)$('name').value=suggested;
+  preview(f);
+}
+
+const drop=$('drop');
+drop.addEventListener('click',()=>$('file').click());
+$('file').addEventListener('change',e=>pickFile(e.target.files[0]));
+drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('over');});
+drop.addEventListener('dragleave',()=>drop.classList.remove('over'));
+drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over');pickFile(e.dataTransfer.files[0]);});
+
+async function loadExisting(){
+  const list=$('existing');
+  try{
+    const r=await fetch('/api/assets');
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const {assets}=await r.json();
+    list.innerHTML='';
+    if(!assets.length){list.innerHTML='<li>None yet</li>';return;}
+    for(const f of assets){
+      const li=document.createElement('li');
+      li.textContent=`${f.name} (${(f.bytes/1048576).toFixed(2)} MB)`;
+      list.appendChild(li);
+    }
+  }catch(e){
+    list.innerHTML='<li>Needs the dev server (npm run dev)</li>';
+  }
+}
+loadExisting();
+
+upload.addEventListener('click',async()=>{
+  const name=$('name').value.trim();
+  if(!glb){setMsg('Choose a file first.');return;}
+  if(!validName(name)){setMsg('Name must match a-z, 0-9, - and _ (max 64 chars).');return;}
+  upload.disabled=true;
+  setMsg('Uploading…');
+  try{
+    const overwrite=$('overwrite').checked?'&overwrite=1':'';
+    const r=await fetch(`/api/import?name=${encodeURIComponent(name)}${overwrite}`,{
+      method:'POST',headers:{'Content-Type':'model/gltf-binary'},body:glb
+    });
+    const body=await r.json().catch(()=>({}));
+    if(r.status===409){
+      setMsg(`${name}.glb already exists. Tick "Overwrite" to replace it.`);
+    }else if(!r.ok){
+      setMsg('Import failed: '+(body.error||r.status));
+    }else{
+      setMsg(`Saved ${body.path}\nAdd an importModel() call in main.js to use it in the sim.`);
+      loadExisting();
+    }
+  }catch(e){
+    setMsg('Upload failed. Is the dev server running?');
+  }finally{upload.disabled=!glb;}
+});
+</script>
+</body>
+</html>
